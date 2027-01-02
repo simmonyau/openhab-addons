@@ -68,6 +68,10 @@ public abstract class BroadlinkRemoteHandler extends BroadlinkBaseThingHandler {
     private static final double RF_FREQUENCY_315_MHZ = 315.00;
     private static final double RF_FREQUENCY_433_MHZ = 433.92;
     private static final double RF_FREQUENCY_SNAP_TOLERANCE_MHZ = 0.1;
+    // Plausible 0xb1 carrier range (kHz), as in broadlink-async's
+    // is_rm4_rf_packet check.
+    private static final long RF_CARRIER_MIN_KHZ = 300_000L;
+    private static final long RF_CARRIER_MAX_KHZ = 950_000L;
 
     private static double snapToStandardFrequency(double sweptFrequency) {
         if (Math.abs(sweptFrequency - RF_FREQUENCY_433_MHZ) <= RF_FREQUENCY_SNAP_TOLERANCE_MHZ) {
@@ -489,12 +493,32 @@ public abstract class BroadlinkRemoteHandler extends BroadlinkBaseThingHandler {
     }
 
     /**
-     * Whether a CHECK reply carries a learnt RF code, identified by its
-     * first byte. RM4 Pro devices return 0xb1; older RM Pro devices return
-     * 0xb2 (433 MHz) or 0xd7 (315 MHz).
+     * Whether a CHECK reply carries a complete learnt RF code. RM4 Pro
+     * devices return 0xb1; older RM Pro devices return 0xb2 (433 MHz) or
+     * 0xd7 (315 MHz). Only complete captures are accepted: 0xb1 captures
+     * carry their carrier frequency in kHz, while legacy captures use byte
+     * 1 as a repeat count.
      */
     private static boolean isLearnedRFCode(byte[] payload) {
-        return payload.length > 0 && switch (payload[0]) {
+        if (payload.length < 4) {
+            return false;
+        }
+        boolean rm4Format = payload[0] == (byte) 0xb1;
+        int declaredLength = (payload[2] & 0xFF) | ((payload[3] & 0xFF) << 8);
+        // Declared length covers the 0xb1 carrier field plus at least one
+        // timing pair, and must fit in the reply.
+        int minimumLength = rm4Format ? 4 + 2 : 2;
+        if (declaredLength < minimumLength || declaredLength > payload.length - 4) {
+            return false;
+        }
+        if (rm4Format) {
+            long carrierKhz = (payload[4] & 0xFFL) | ((payload[5] & 0xFFL) << 8) | ((payload[6] & 0xFFL) << 16)
+                    | ((payload[7] & 0xFFL) << 24);
+            if (carrierKhz < RF_CARRIER_MIN_KHZ || carrierKhz > RF_CARRIER_MAX_KHZ) {
+                return false;
+            }
+        }
+        return switch (payload[0]) {
             case (byte) 0xb1, (byte) 0xb2, (byte) 0xd7 -> true;
             default -> false;
         };
@@ -522,7 +546,8 @@ public abstract class BroadlinkRemoteHandler extends BroadlinkBaseThingHandler {
                     }
                     logger.debug("No learnt RF code yet, retrying...");
                 }
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
+                // Malformed replies are not fatal; keep polling.
                 logger.debug("Learnt RF code not ready yet: {}", e.getMessage());
             }
             try {

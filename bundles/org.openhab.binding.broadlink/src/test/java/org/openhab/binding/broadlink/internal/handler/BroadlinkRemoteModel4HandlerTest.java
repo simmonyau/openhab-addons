@@ -265,6 +265,25 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         return generateReceivedBroadlinkMessage(payload);
     }
 
+    // A reply that fails payload extraction.
+    private byte[] generateMalformedLengthResponse(byte command, byte[] data) {
+        byte[] payload = new byte[16];
+        payload[0] = 2;
+        payload[2] = command;
+        System.arraycopy(data, 0, payload, 6, data.length);
+        return generateReceivedBroadlinkMessage(payload);
+    }
+
+    // Complete 0xb1 capture at 433.92 MHz.
+    private static byte[] rfCodeB1() {
+        return new byte[] { (byte) 0xb1, (byte) 0xc0, 6, 0, 0x00, (byte) 0x9f, 0x06, 0x00, 0x11, 0x22 };
+    }
+
+    // Complete legacy capture (0xb2 or 0xd7).
+    private static byte[] rfCodeLegacy(byte marker) {
+        return new byte[] { marker, (byte) 0xc0, 2, 0, 0x11, 0x22 };
+    }
+
     @Test
     public void rfSweepReportsFrequencyWithoutClaimingCodeLearnt() {
         config.put("pollingInterval", 0);
@@ -301,8 +320,8 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
                 .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
                         generateResponsePayload((byte) 0x1a, new byte[] { 1, (byte) 0xec, (byte) 0x9e, 0x06, 0x00 }),
-                        generateResponsePayload((byte) 0x1b, new byte[0]), generateResponsePayload((byte) 0x04,
-                                new byte[] { (byte) 0xb1, (byte) 0xc0, 0x00, (byte) 0x8c, 0x00, (byte) 0x92 }));
+                        generateResponsePayload((byte) 0x1b, new byte[0]),
+                        generateResponsePayload((byte) 0x04, rfCodeB1()));
 
         model4.handleFindRFFrequencies();
         model4.handleFindRFCommand(false);
@@ -312,7 +331,7 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         byte[] findPacket = byteCaptor.getAllValues().stream().filter(bytes -> bytes[2] == (byte) 0x1b).findFirst()
                 .orElseThrow();
         assertArrayEquals(new byte[] { 0x00, (byte) 0x9f, 0x06, 0x00 }, Arrays.copyOfRange(findPacket, 6, 10));
-        assertEquals("b1c0008c0092", rfStorage.get("DEVICE_ON"));
+        assertEquals("b1c00600009f06001122", rfStorage.get("DEVICE_ON"));
     }
 
     @Test
@@ -326,8 +345,8 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
                 .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
                         generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
                         generateResponsePayload((byte) 0x1b, new byte[0]),
-                        generateResponsePayload((byte) 0x04, new byte[0]), generateResponsePayload((byte) 0x04,
-                                new byte[] { (byte) 0xb1, (byte) 0xc0, 0x00, (byte) 0x8c, 0x00, (byte) 0x92 }));
+                        generateResponsePayload((byte) 0x04, new byte[0]),
+                        generateResponsePayload((byte) 0x04, rfCodeB1()));
 
         model4.handleFindRFFrequencies();
         model4.handleFindRFCommand(false);
@@ -343,7 +362,7 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         assertEquals((byte) 0x1b, findPacket[2]);
         assertArrayEquals(new byte[] { 0x00, (byte) 0x9f, 0x06, 0x00 }, Arrays.copyOfRange(findPacket, 6, 10));
 
-        assertEquals("b1c0008c0092", rfStorage.get("DEVICE_ON"));
+        assertEquals("b1c00600009f06001122", rfStorage.get("DEVICE_ON"));
     }
 
     @Test
@@ -359,17 +378,16 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
                         generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
                         generateResponsePayload((byte) 0x1b, new byte[0]),
                         generateResponsePayload((byte) 0x24, new byte[] { 0x17, 0x18, 0x20, 0x1f, 0x05, 0x00 }),
-                        generateResponsePayload((byte) 0x04,
-                                new byte[] { (byte) 0xb1, (byte) 0xc0, 0x00, (byte) 0x8c, 0x00, (byte) 0x92 }));
+                        generateResponsePayload((byte) 0x04, rfCodeB1()));
 
         model4.handleFindRFFrequencies();
         model4.handleFindRFCommand(false);
 
         verify(mockSocket, times(5)).sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString());
-        assertEquals("b1c0008c0092", rfStorage.get("DEVICE_ON"));
+        assertEquals("b1c00600009f06001122", rfStorage.get("DEVICE_ON"));
     }
 
-    private void assertLegacyRFMarkerStored(byte[] sweepFrequency, byte marker, String expectedHex) {
+    private void assertLegacyRFMarkerStored(byte[] sweepFrequency, byte marker) {
         config.put("pollingInterval", 0);
         BroadlinkRemoteModel4MiniHandler model4 = new BroadlinkRemoteModel4MiniHandler(thing,
                 commandDescriptionProvider, storageService);
@@ -379,25 +397,55 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
                 .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
                         generateResponsePayload((byte) 0x1a, sweepFrequency),
-                        generateResponsePayload((byte) 0x1b, new byte[0]), generateResponsePayload((byte) 0x04,
-                                new byte[] { marker, (byte) 0xc0, 0x00, (byte) 0x8c, 0x00, (byte) 0x92 }));
+                        generateResponsePayload((byte) 0x1b, new byte[0]),
+                        generateResponsePayload((byte) 0x04, rfCodeLegacy(marker)));
 
         model4.handleFindRFFrequencies();
         model4.handleFindRFCommand(false);
 
-        assertEquals(expectedHex, rfStorage.get("DEVICE_ON"));
+        assertEquals(String.format("%02xc002001122", marker & 0xFF), rfStorage.get("DEVICE_ON"));
     }
 
     @Test
     public void checkingRFCodeAcceptsLegacyB2Marker() {
         // Older RM Pro devices return 0xb2 for a 433 MHz capture.
-        assertLegacyRFMarkerStored(new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }, (byte) 0xb2, "b2c0008c0092");
+        assertLegacyRFMarkerStored(new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }, (byte) 0xb2);
     }
 
     @Test
     public void checkingRFCodeAcceptsLegacyD7Marker() {
         // Older RM Pro devices return 0xd7 for a 315 MHz capture.
-        assertLegacyRFMarkerStored(new byte[] { 1, 0x78, (byte) 0xce, 0x04, 0x00 }, (byte) 0xd7, "d7c0008c0092");
+        assertLegacyRFMarkerStored(new byte[] { 1, 0x78, (byte) 0xce, 0x04, 0x00 }, (byte) 0xd7);
+    }
+
+    @Test
+    public void checkingRFCodePollsPastTruncatedCaptures() {
+        config.put("pollingInterval", 0);
+        BroadlinkRemoteModel4MiniHandler model4 = new BroadlinkRemoteModel4MiniHandler(thing,
+                commandDescriptionProvider, storageService);
+        setMocksForTesting(model4);
+        // Truncated, out-of-range, overrunning, and malformed-length
+        // captures must be polled past, not stored.
+        Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
+                .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
+                        generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
+                        generateResponsePayload((byte) 0x1b, new byte[0]),
+                        generateResponsePayload((byte) 0x04, new byte[] { (byte) 0xb1 }),
+                        generateResponsePayload((byte) 0x04, new byte[] { (byte) 0xb1, (byte) 0xc0, 0, 0 }),
+                        generateResponsePayload((byte) 0x04,
+                                new byte[] { (byte) 0xb1, (byte) 0xc0, 6, 0, (byte) 0xa0, (byte) 0x86, 0x01, 0x00, 0x11,
+                                        0x22 }),
+                        generateResponsePayload((byte) 0x04,
+                                new byte[] { (byte) 0xb1, (byte) 0xc0, 10, 0, 0x00, (byte) 0x9f, 0x06, 0x00, 0x11,
+                                        0x22 }),
+                        generateMalformedLengthResponse((byte) 0x04, new byte[0]),
+                        generateResponsePayload((byte) 0x04, rfCodeB1()));
+
+        model4.handleFindRFFrequencies();
+        model4.handleFindRFCommand(false);
+
+        verify(mockSocket, times(9)).sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString());
+        assertEquals("b1c00600009f06001122", rfStorage.get("DEVICE_ON"));
     }
 
     @Test
