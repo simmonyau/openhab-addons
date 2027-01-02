@@ -14,6 +14,7 @@ package org.openhab.binding.broadlink.internal.handler;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.Mockito.*;
 import static org.openhab.binding.broadlink.internal.BroadlinkBindingConstants.*;
@@ -320,7 +321,7 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
                 .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
                         generateResponsePayload((byte) 0x1a, new byte[] { 1, (byte) 0xec, (byte) 0x9e, 0x06, 0x00 }),
-                        generateResponsePayload((byte) 0x1b, new byte[0]),
+                        generateResponsePayload((byte) 0x1b, new byte[] { 1 }),
                         generateResponsePayload((byte) 0x04, rfCodeB1()));
 
         model4.handleFindRFFrequencies();
@@ -344,7 +345,7 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
                 .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
                         generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
-                        generateResponsePayload((byte) 0x1b, new byte[0]),
+                        generateResponsePayload((byte) 0x1b, new byte[] { 1 }),
                         generateResponsePayload((byte) 0x04, new byte[0]),
                         generateResponsePayload((byte) 0x04, rfCodeB1()));
 
@@ -376,7 +377,7 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
                 .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
                         generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
-                        generateResponsePayload((byte) 0x1b, new byte[0]),
+                        generateResponsePayload((byte) 0x1b, new byte[] { 1 }),
                         generateResponsePayload((byte) 0x24, new byte[] { 0x17, 0x18, 0x20, 0x1f, 0x05, 0x00 }),
                         generateResponsePayload((byte) 0x04, rfCodeB1()));
 
@@ -397,7 +398,7 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
                 .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
                         generateResponsePayload((byte) 0x1a, sweepFrequency),
-                        generateResponsePayload((byte) 0x1b, new byte[0]),
+                        generateResponsePayload((byte) 0x1b, new byte[] { 1 }),
                         generateResponsePayload((byte) 0x04, rfCodeLegacy(marker)));
 
         model4.handleFindRFFrequencies();
@@ -429,7 +430,7 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
         Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
                 .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
                         generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
-                        generateResponsePayload((byte) 0x1b, new byte[0]),
+                        generateResponsePayload((byte) 0x1b, new byte[] { 1 }),
                         generateResponsePayload((byte) 0x04, new byte[] { (byte) 0xb1 }),
                         generateResponsePayload((byte) 0x04, new byte[] { (byte) 0xb1, (byte) 0xc0, 0, 0 }),
                         generateResponsePayload((byte) 0x04,
@@ -446,6 +447,70 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
 
         verify(mockSocket, times(9)).sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString());
         assertEquals("b1c00600009f06001122", rfStorage.get("DEVICE_ON"));
+    }
+
+    @Test
+    public void rejectedTuneAcknowledgementDoesNotPollOrStore() {
+        config.put("pollingInterval", 0);
+        BroadlinkRemoteModel4MiniHandler model4 = new BroadlinkRemoteModel4MiniHandler(thing,
+                commandDescriptionProvider, storageService);
+        setMocksForTesting(model4);
+        // Rejected tune (first payload byte 0); the valid capture behind
+        // it must not be consumed.
+        Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
+                .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
+                        generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
+                        generateResponsePayload((byte) 0x1b, new byte[] { 0 }),
+                        generateResponsePayload((byte) 0x04, rfCodeB1()));
+
+        model4.handleFindRFFrequencies();
+        model4.handleFindRFCommand(false);
+        // Rejection dropped the frequency, so a second CHECK must not retry.
+        model4.handleFindRFCommand(false);
+
+        verify(mockSocket, times(3)).sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString());
+        assertNull(rfStorage.get("DEVICE_ON"));
+    }
+
+    @Test
+    public void protocolErrorTuneAcknowledgementDoesNotPollOrStore() {
+        config.put("pollingInterval", 0);
+        BroadlinkRemoteModel4MiniHandler model4 = new BroadlinkRemoteModel4MiniHandler(thing,
+                commandDescriptionProvider, storageService);
+        setMocksForTesting(model4);
+        byte[] tuneError = generateResponsePayload((byte) 0x1b, new byte[] { 1 });
+        // Rejected tune, signalled by the error field.
+        tuneError[0x22] = 1;
+        Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
+                .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
+                        generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
+                        tuneError, generateResponsePayload((byte) 0x04, rfCodeB1()));
+
+        model4.handleFindRFFrequencies();
+        model4.handleFindRFCommand(false);
+
+        verify(mockSocket, times(3)).sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString());
+        assertNull(rfStorage.get("DEVICE_ON"));
+    }
+
+    @Test
+    public void malformedLengthTuneAcknowledgementDoesNotPollOrStore() {
+        config.put("pollingInterval", 0);
+        BroadlinkRemoteModel4MiniHandler model4 = new BroadlinkRemoteModel4MiniHandler(thing,
+                commandDescriptionProvider, storageService);
+        setMocksForTesting(model4);
+        // Length field makes extraction throw; must count as a rejected tune.
+        Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
+                .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
+                        generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }),
+                        generateMalformedLengthResponse((byte) 0x1b, new byte[] { 1 }),
+                        generateResponsePayload((byte) 0x04, rfCodeB1()));
+
+        model4.handleFindRFFrequencies();
+        model4.handleFindRFCommand(false);
+
+        verify(mockSocket, times(3)).sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString());
+        assertNull(rfStorage.get("DEVICE_ON"));
     }
 
     @Test

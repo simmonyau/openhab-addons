@@ -464,7 +464,15 @@ public abstract class BroadlinkRemoteHandler extends BroadlinkBaseThingHandler {
         int frequencyKhz = (int) Math.round(frequency * 1000.0);
         byte[] frequencyPayload = { (byte) (frequencyKhz & 0xFF), (byte) ((frequencyKhz >> 8) & 0xFF),
                 (byte) ((frequencyKhz >> 16) & 0xFF), (byte) ((frequencyKhz >> 24) & 0xFF) };
-        sendCommand(COMMAND_BYTE_FIND_RF_PACKET, frequencyPayload, "find the rf packet data");
+        byte[] tuneResponse = sendCommand(COMMAND_BYTE_FIND_RF_PACKET, frequencyPayload, "find the rf packet data");
+        if (!isFindRfPacketAcknowledged(tuneResponse)) {
+            logger.debug("Device did not acknowledge tuning to {} MHz", frequency);
+            updateState(BroadlinkBindingConstants.RF_LEARNING_CONTROL_CHANNEL,
+                    new StringType("Could not tune to " + frequency + " MHz - repeat LEARN, then CHECK"));
+            // Drop the swept frequency so CHECK requires a fresh LEARN.
+            this.rfFrequency = null;
+            return;
+        }
 
         byte[] learntPayload = pollForLearnedRFCode();
         if (learntPayload == null) {
@@ -489,6 +497,25 @@ public abstract class BroadlinkRemoteHandler extends BroadlinkBaseThingHandler {
         } else {
             updateState(BroadlinkBindingConstants.RF_LEARNING_CONTROL_CHANNEL,
                     new StringType("RF command " + thingConfig.getNameOfCommandToLearn() + " already exists"));
+        }
+    }
+
+    /**
+     * Whether the device acknowledged the 0x1B tune request: the reply must
+     * decode and carry a first payload byte of 1, as in aiobroadlink's
+     * {@code find_rf_packet_cb}.
+     */
+    private boolean isFindRfPacketAcknowledged(byte @Nullable [] response) {
+        if (response == null) {
+            return false;
+        }
+        try {
+            byte[] payload = extractResponsePayload(response);
+            return payload.length > 0 && payload[0] == 1;
+        } catch (IOException | RuntimeException e) {
+            // Malformed replies count as a rejected tune.
+            logger.debug("0x1B tune reply rejected: {}", e.getMessage());
+            return false;
         }
     }
 
