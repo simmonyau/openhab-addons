@@ -523,4 +523,25 @@ public class BroadlinkRemoteModel4HandlerTest extends AbstractBroadlinkThingHand
 
         verify(mockSocket, times(0)).sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString());
     }
+
+    @Test
+    public void reInitializeClearsSweptFrequency() {
+        config.put("pollingInterval", 0);
+        BroadlinkRemoteModel4MiniHandler model4 = new BroadlinkRemoteModel4MiniHandler(thing,
+                commandDescriptionProvider, storageService);
+        setMocksForTesting(model4);
+        Mockito.when(mockSocket.sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString()))
+                .thenReturn(generateResponsePayload((byte) 0x19, new byte[0]),
+                        generateResponsePayload((byte) 0x1a, new byte[] { 1, 0x00, (byte) 0x9f, 0x06, 0x00 }));
+        model4.handleFindRFFrequencies();
+
+        // Reinitializing without dispose() must exercise the clear in
+        // initialize() itself.
+        model4.initialize();
+        reset(mockSocket);
+
+        model4.handleFindRFCommand(false);
+
+        verify(mockSocket, times(0)).sendAndReceive(ArgumentMatchers.any(byte[].class), ArgumentMatchers.anyString());
+    }
 }

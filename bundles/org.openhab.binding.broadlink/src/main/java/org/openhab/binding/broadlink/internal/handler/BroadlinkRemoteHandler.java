@@ -94,6 +94,8 @@ public abstract class BroadlinkRemoteHandler extends BroadlinkBaseThingHandler {
     @Override
     public void initialize() {
         super.initialize();
+        // A swept frequency belongs to the device that was swept.
+        this.rfFrequency = null;
         this.mappingService = new BroadlinkMappingService(commandDescriptionProvider,
                 new ChannelUID(thing.getUID(), BroadlinkBindingConstants.COMMAND_CHANNEL),
                 new ChannelUID(thing.getUID(), BroadlinkBindingConstants.RF_COMMAND_CHANNEL), this.storageService);
@@ -106,6 +108,7 @@ public abstract class BroadlinkRemoteHandler extends BroadlinkBaseThingHandler {
             mappingService.dispose();
             this.mappingService = null;
         }
+        this.rfFrequency = null;
         super.dispose();
     }
 
